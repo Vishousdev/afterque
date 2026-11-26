@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Afterque</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root {
+    --bg: #17141F;
+    --surface: #211D2C;
+    --surface-2: #2A2539;
+    --border: #383247;
+    --text: #ECE9F2;
+    --muted: #948EA3;
+    --accent: #FF6B6B;
+    --accent-2: #8B87F5;
+    --ready: #5EEAD4;
+    --warn: #FBBF24;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    background-image: radial-gradient(circle at 15% -10%, rgba(139,135,245,0.10), transparent 45%),
+                      radial-gradient(circle at 90% 0%, rgba(255,107,107,0.08), transparent 40%);
+    color: var(--text);
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    line-height: 1.5;
+    min-height: 100vh;
+    padding: 40px 20px 80px;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  .eyebrow {
+    font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--accent-2); margin: 0 0 10px;
+  }
+  h1 {
+    font-family: 'Space Grotesk', sans-serif; font-weight: 700;
+    font-size: clamp(28px, 6vw, 42px); line-height: 1.05; margin: 0 0 12px; letter-spacing: -0.02em;
+  }
+  h1 .arrow { color: var(--accent); }
+  h2 { font-family: 'Space Grotesk', sans-serif; font-size: 18px; margin: 0 0 14px; }
+  .lead { color: var(--muted); margin: 0 0 32px; max-width: 56ch; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 22px; margin-bottom: 20px;
+  }
+  .banner {
+    border-radius: 10px; padding: 12px 14px; margin-bottom: 20px; font-size: 14px;
+    border: 1px solid rgba(251,191,36,0.4); background: rgba(251,191,36,0.08); color: var(--warn);
+  }
+  .banner.info { border-color: rgba(139,135,245,0.4); background: rgba(139,135,245,0.08); color: var(--text); }
+  .banner .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: flex-end; margin-bottom: 18px; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.grow { flex: 1 1 240px; }
+  .field label {
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  input[type=text], select {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    font-family: 'JetBrains Mono', monospace; font-size: 14px; padding: 9px 12px; border-radius: 8px;
+  }
+  #prefix { color: var(--accent); font-weight: 500; width: 130px; }
+  input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+
+  .toggle { display: flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; padding-bottom: 8px; }
+  .toggle input { width: 16px; height: 16px; accent-color: var(--accent-2); cursor: pointer; }
+  .toggle span { font-size: 14px; }
+
+  textarea {
+    width: 100%; min-height: 200px; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 10px; color: var(--text); font-family: 'JetBrains Mono', monospace;
+    font-size: 13px; line-height: 1.6; padding: 16px; resize: vertical;
+  }
+  textarea::placeholder { color: #5C566B; }
+
+  .btn {
+    font-family: 'Space Grotesk', sans-serif; font-weight: 500; font-size: 15px; border: none;
+    border-radius: 10px; padding: 12px 22px; cursor: pointer;
+    transition: transform 0.06s ease, filter 0.15s ease, opacity 0.15s ease;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #2A0E0E; width: 100%; margin-top: 16px; font-weight: 700; }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn-ghost {
+    background: transparent; border: 1px solid var(--border); color: var(--text);
+    font-family: 'JetBrains Mono', monospace; font-size: 13px; padding: 9px 16px;
+  }
+  .btn-ghost:hover:not(:disabled) { border-color: var(--accent-2); color: var(--accent-2); }
+  .btn:focus-visible { outline: 2px solid var(--ready); outline-offset: 2px; }
+
+  .hidden { display: none !important; }
+  .show { animation: rise 0.28s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 18px;
+    font-family: 'JetBrains Mono', monospace; font-size: 13px;
+  }
+  .pill { padding: 4px 11px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+  .pill.count { color: var(--ready); border-color: rgba(94,234,212,0.35); }
+  .pill.muted { color: var(--muted); }
+
+  .queue { list-style: none; margin: 0 0 22px; padding: 0; border-top: 1px solid var(--border); }
+  .queue li {
+    display: flex; align-items: flex-start; gap: 12px; padding: 10px 4px;
+    border-bottom: 1px solid var(--border); font-family: 'JetBrains Mono', monospace; font-size: 14px;
+  }
+  .queue .idx { color: var(--accent-2); font-size: 12px; min-width: 26px; text-align: right; opacity: 0.85; padding-top: 2px; }
+  .queue .body { flex: 1; min-width: 0; }
+  .queue .song { word-break: break-word; }
+  .queue .found { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-word; }
+  .queue .found a { color: var(--ready); text-decoration: none; }
+  .queue .found a:hover { text-decoration: underline; }
+  .queue .st { font-size: 12px; white-space: nowrap; padding-top: 2px; }
+  .st.ok { color: var(--ready); }
+  .st.working { color: var(--accent-2); }
+  .st.notfound, .st.error { color: var(--accent); }
+  .st.pending { color: var(--muted); }
+  .rm {
+    background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px;
+    line-height: 1; padding: 0 4px;
+  }
+  .rm:hover { color: var(--accent); }
+
+  .result {
+    margin-top: 18px; padding: 16px 18px; border-radius: var(--radius);
+    background: linear-gradient(135deg, rgba(94,234,212,0.10), rgba(139,135,245,0.08));
+    border: 1px solid var(--border);
+  }
+  .result a { color: var(--ready); font-weight: 600; }
+  .result.bad { background: rgba(255,107,107,0.08); border-color: rgba(255,107,107,0.4); }
+
+  .empty { color: var(--muted); font-family: 'JetBrains Mono', monospace; font-size: 14px; padding: 8px 0; }
+
+  @media (prefers-reduced-motion: reduce) { .show { animation: none; } .btn { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">afterque · discord → youtube</p>
+  <h1>From the Discord queue <span class="arrow">→</span> to a YouTube playlist</h1>
+  <p class="lead">Paste the messages copied from the Discord channel. Afterque picks up every song (<code>m!play</code> requests and <code>Started playing</code> messages), finds it on YouTube and creates the playlist straight in your account.</p>
+
+  <div id="configWarn" class="banner hidden"></div>
+  <div id="resumeBanner" class="banner info hidden"></div>
+
+  <!-- 1. Pegar texto -->
+  <div class="card">
+    <div class="controls">
+      <div class="field">
+        <label for="prefix">Command</label>
+        <input id="prefix" type="text" value="m!play" spellcheck="false">
+      </div>
+      <label class="toggle">
+        <input id="dedupe" type="checkbox" checked>
+        <span>Remove duplicates</span>
+      </label>
+    </div>
+    <textarea id="input" placeholder="Paste the Discord channel text here…&#10;&#10;m!play jack sparrow lonely island&#10;:spotify:  Started playing [Let Her Go by Passenger](https://open.spotify.com/…)&#10;…"></textarea>
+    <button class="btn btn-primary" id="extract">Extract songs</button>
+  </div>
+
+  <!-- 2. Revisar y crear -->
+  <div id="output" class="card hidden">
+    <div class="stats" id="stats"></div>
+    <ol class="queue" id="queue"></ol>
+
+    <div id="createBox">
+      <h2>Create on YouTube</h2>
+      <div class="controls">
+        <div class="field grow">
+          <label for="plName">Playlist name</label>
+          <input id="plName" type="text">
+        </div>
+        <div class="field">
+          <label for="privacy">Visibility</label>
+          <select id="privacy">
+            <option value="unlisted" selected>Unlisted (link only)</option>
+            <option value="private">Private</option>
+            <option value="public">Public</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn btn-primary" id="create">Connect Google &amp; create playlist</button>
+    </div>
+
+    <div id="result" class="result hidden"></div>
+  </div>
+</div>
+
+<script>
+  // ─────────────────────────────────────────────────────────────
+  //  SETUP: paste your Google Cloud Client ID here
+  // ─────────────────────────────────────────────────────────────
+  const CLIENT_ID = '378217133671-79gsi019id2085jsb3icdpqc9qi6q76g.apps.googleusercontent.com';
+
+  const SCOPE = 'https://www.googleapis.com/auth/youtube';
+  const API = 'https://www.googleapis.com/youtube/v3/';
+  const STORE_KEY = 'afterque-pending';
+
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  // State
+  let songs = [];          // [{ q, status, videoId, title }]
+  let playlistId = null;
+  let running = false;
+  let token = null, tokenExp = 0;
+  let tokenClient = null, pendingAuth = null;
+
+  // ── Helpers ────────────────────────────────────────────────
+  function escapeRegex(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function decodeEntities(s) { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
+  // "[Title by Artist](https://…)" / "Title by Artist (https://…)" / "**Title by Artist**" → "Title by Artist"
+  function cleanPlayed(raw) {
+    let t = raw.trim();
+    const md = t.match(/^\[(.+?)\]\(\s*<?https?:\/\/[^)]*\)/);
+    if (md) t = md[1];
+    t = t.replace(/\(?<?https?:\/\/\S+?>?\)?$/, '')      // trailing link
+         .replace(/^[*_\[\s]+|[*_\]\s]+$/g, '')         // markdown leftovers
+         .trim();
+    return t;
+  }
+  function today() { return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
+
+  function save() {
+    try {
+      const pending = songs.some(s => s.status !== 'ok' && s.status !== 'notfound');
+      if (playlistId && pending) localStorage.setItem(STORE_KEY, JSON.stringify({ playlistId, songs, name: $('plName').value }));
+      else localStorage.removeItem(STORE_KEY);
+    } catch (e) { /* storage unavailable: ignore */ }
+  }
+
+  // ── Extraer canciones ─────────────────────────────────────────
+  function extract() {
+    if (running) return;
+    const text = $('input').value
+      .replace(/[\u00A0\u2007\u202F\u3000]/g, ' ')          // non-breaking spaces
+      .replace(/[\u200B-\u200F\u2060\uFEFF]/g, '');          // invisible characters
+    const prefix = $('prefix').value.trim() || 'm!play';
+    // Two formats, kept in the order they appear:
+    //   1) "m!play <search>"                                  → what someone requested
+    //   2) "Started playing [Title by Artist](https://…)"     → what the bot played (e.g. random playlists)
+    const found = [];
+    const reCmd = new RegExp(escapeRegex(prefix) + '[ \\t]+(.+)', 'gi');
+    for (const m of text.matchAll(reCmd)) found.push({ at: m.index, q: m[1].trim() });
+    // Works whether Discord copied the link as markdown "[Title](url)" or as plain text.
+    const rePlay = /Started[ \t]+playing[*_:\s]*?([^\n]+)/gi;
+    for (const m of text.matchAll(rePlay)) found.push({ at: m.index, q: cleanPlayed(m[1]) });
+    found.sort((a, b) => a.at - b.at);
+    let list = found.map(f => f.q).filter(Boolean);
+
+    let removed = 0;
+    if ($('dedupe').checked) {
+      const seen = new Set();
+      list = list.filter(s => { const k = s.toLowerCase(); if (seen.has(k)) { removed++; return false; } seen.add(k); return true; });
+    }
+
+    songs = list.map(q => ({ q, status: 'pending', videoId: null, title: null }));
+    playlistId = null;
+    if (!$('plName').value) $('plName').value = 'Afterque · ' + today();
+    $('result').classList.add('hidden');
+    $('createBox').classList.remove('hidden');
+    render(removed);
+    const out = $('output');
+    out.classList.remove('hidden'); out.classList.remove('show'); void out.offsetWidth; out.classList.add('show');
+  }
+
+  // ── Render list ───────────────────────────────────────────
+  const LABEL = { pending: 'pending', working: 'searching…', ok: '✓ added', notfound: 'not found', error: 'error' };
+
+  function render(removed = 0) {
+    const stats = $('stats'), queue = $('queue');
+    queue.innerHTML = '';
+
+    if (songs.length === 0) {
+      stats.innerHTML = '';
+      queue.innerHTML = '<div class="empty">No songs found. I look for lines with the command (e.g. m!play) or with \u201cStarted playing\u201d. Check that the command matches your bot\'s prefix.</div>';
+      $('createBox').classList.add('hidden');
+      return;
+    }
+
+    const left = songs.filter(s => s.status !== 'ok' && s.status !== 'notfound').length;
+    const quota = left * 150 + (playlistId ? 0 : 50);
+    let h = `<span class="pill count">${songs.length} ${songs.length === 1 ? 'song' : 'songs'}</span>`;
+    if (removed > 0) h += `<span class="pill muted">${removed} ${removed === 1 ? 'duplicate removed' : 'duplicates removed'}</span>`;
+    if (left > 0) h += `<span class="pill muted">≈ ${quota.toLocaleString('en-US')} / 10,000 daily quota</span>`;
+    stats.innerHTML = h;
+
+    songs.forEach((s, i) => {
+      const li = document.createElement('li');
+
+      const idx = document.createElement('span');
+      idx.className = 'idx'; idx.textContent = String(i + 1).padStart(2, '0');
+
+      const body = document.createElement('div');
+      body.className = 'body';
+      const name = document.createElement('div');
+      name.className = 'song'; name.textContent = s.q;
+      body.appendChild(name);
+      if (s.videoId) {
+        const f = document.createElement('div');
+        f.className = 'found';
+        const a = document.createElement('a');
+        a.href = 'https://www.youtube.com/watch?v=' + s.videoId; a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = '→ ' + (s.title || s.videoId);
+        f.appendChild(a);
+        body.appendChild(f);
+      } else if (s.error) {
+        const f = document.createElement('div');
+        f.className = 'found'; f.textContent = s.error;
+        body.appendChild(f);
+      }
+
+      const st = document.createElement('span');
+      st.className = 'st ' + s.status; st.textContent = LABEL[s.status];
+
+      li.append(idx, body, st);
+
+      if (!running && s.status === 'pending') {
+        const rm = document.createElement('button');
+        rm.className = 'rm'; rm.title = 'Remove from list'; rm.textContent = '×';
+        rm.addEventListener('click', () => { songs.splice(i, 1); render(); save(); });
+        li.appendChild(rm);
+      }
+      queue.appendChild(li);
+    });
+
+    const btn = $('create');
+    btn.disabled = running || left === 0;
+    btn.textContent = running ? 'Creating…' : playlistId ? `Continue (${left} pending)` : 'Connect Google & create playlist';
+    $('plName').disabled = $('privacy').disabled = !!playlistId || running;
+  }
+
+  // ── Google sign-in ──────────────────────────────────────────
+  function initAuth() {
+    if (tokenClient) return true;
+    if (!window.google || !google.accounts || !google.accounts.oauth2) return false;
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPE,
+      callback: (r) => {
+        const p = pendingAuth; pendingAuth = null;
+        if (!p) return;
+        if (r.error) return p.rej(new Error(r.error_description || r.error));
+        if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) return p.rej(new Error('You need to tick the YouTube permission so the playlist can be created.'));
+        token = r.access_token;
+        tokenExp = Date.now() + (Number(r.expires_in || 3600) - 120) * 1000;
+        p.res(token);
+      },
+      error_callback: (e) => {
+        const p = pendingAuth; pendingAuth = null;
+        if (p) p.rej(new Error(e.type === 'popup_closed' ? 'You closed the Google window.' : 'Could not open Google sign-in (' + e.type + '). Make sure your browser is not blocking pop-ups.'));
+      }
+    });
+    return true;
+  }
+
+  // Must be called straight from the click, otherwise the browser blocks the pop-up.
+  function requestToken() {
+    return new Promise((res, rej) => {
+      if (!initAuth()) return rej(new Error('Google\'s library has not loaded yet. Wait a second and try again.'));
+      pendingAuth = { res, rej };
+      tokenClient.requestAccessToken({ prompt: token ? '' : 'select_account' });
+    });
+  }
+
+  // ── YouTube API calls ──────────────────────────────
+  async function api(method, path, params = {}, body) {
+    const url = new URL(API + path);
+    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+    const r = await fetch(url, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const err = new Error((data.error && data.error.message) || 'HTTP ' + r.status);
+      err.status = r.status;
+      err.reason = (data.error && data.error.errors && data.error.errors[0] && data.error.errors[0].reason) || '';
+      throw err;
+    }
+    return data;
+  }
+
+  function friendly(e) {
+    if (e.reason === 'quotaExceeded' || e.reason === 'dailyLimitExceeded')
+      return 'The daily API quota ran out (it resets at midnight Pacific Time, 9:00 in Spain). Progress is saved: come back to this page tomorrow and press "Continue".';
+    if (e.reason === 'youtubeSignupRequired')
+      return 'This Google account has no YouTube channel. Go to youtube.com, create your channel and try again.';
+    if (e.status === 401)
+      return 'Your Google session expired. Press "Continue" to reconnect.';
+    if (e.status === 403 && /access_denied|not.*test/i.test(e.message))
+      return 'Your account is not allowed in this app yet. Ask the owner to add it as a test user.';
+    return e.message;
+  }
+
+  function showResult(html, bad = false) {
+    const r = $('result');
+    r.innerHTML = html;
+    r.classList.toggle('bad', bad);
+    r.classList.remove('hidden');
+  }
+
+  function playlistLink() {
+    return `<a href="https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}" target="_blank" rel="noopener">Open the playlist on YouTube ↗</a>`;
+  }
+
+  // ── Main flow ─────────────────────────────────────────
+  function onCreate() {
+    if (running) return;
+    if (CLIENT_ID.startsWith('PASTE_YOUR')) {
+      showResult('The <b>CLIENT_ID</b> is not set in the page code yet (see the README).', true);
+      return;
+    }
+    $('result').classList.add('hidden');
+    if (token && Date.now() < tokenExp) run();
+    else requestToken().then(run).catch(e => showResult(friendly(e), true));
+  }
+
+  async function run() {
+    running = true;
+    render();
+    let fatal = null;
+
+    try {
+      if (!playlistId) {
+        const pl = await api('POST', 'playlists', { part: 'snippet,status' }, {
+          snippet: {
+            title: ($('plName').value.trim() || 'Afterque · ' + today()).slice(0, 150),
+            description: 'Created with Afterque from Discord messages.'
+          },
+          status: { privacyStatus: $('privacy').value }
+        });
+        playlistId = pl.id;
+        save();
+      }
+
+      for (const s of songs) {
+        if (s.status === 'ok' || s.status === 'notfound') continue;
+        s.status = 'working'; s.error = null;
+        render();
+
+        try {
+          if (!s.videoId) {
+            const res = await api('GET', 'search', { part: 'snippet', type: 'video', maxResults: 1, q: s.q });
+            const item = res.items && res.items[0];
+            if (!item) { s.status = 'notfound'; save(); render(); continue; }
+            s.videoId = item.id.videoId;
+            s.title = decodeEntities(item.snippet.title);
+          }
+
+          // YouTube sometimes returns 409/503 on rapid inserts: retry.
+          for (let attempt = 0; ; attempt++) {
+            try {
+              await api('POST', 'playlistItems', { part: 'snippet' }, {
+                snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId: s.videoId } }
+              });
+              break;
+            } catch (e) {
+              if ((e.status === 409 || e.status >= 500) && attempt < 2) { await sleep(1500 * (attempt + 1)); continue; }
+              throw e;
+            }
+          }
+          s.status = 'ok';
+        } catch (e) {
+          if (e.reason === 'quotaExceeded' || e.reason === 'dailyLimitExceeded' || e.status === 401) {
+            s.status = 'pending';
+            throw e;
+          }
+          s.status = 'error';
+          s.error = friendly(e);
+        }
+        save();
+        render();
+      }
+    } catch (e) {
+      fatal = e;
+    }
+
+    running = false;
+    save();
+    render();
+
+    const ok = songs.filter(s => s.status === 'ok').length;
+    const nf = songs.filter(s => s.status === 'notfound').length;
+    const er = songs.filter(s => s.status === 'error').length;
+    const pend = songs.filter(s => s.status === 'pending').length;
+
+    if (fatal) {
+      showResult(`${friendly(fatal)}<br><br>${ok} added · ${pend} pending${playlistId ? '<br>' + playlistLink() : ''}`, true);
+      return;
+    }
+    let msg = `<b>Done!</b> ${ok} ${ok === 1 ? 'song added' : 'songs added'}`;
+    if (nf) msg += ` · ${nf} not found`;
+    if (er) msg += ` · ${er} failed (press "Continue" to retry them)`;
+    if (er) songs.forEach(s => { if (s.status === 'error') s.status = 'pending'; });
+    showResult(msg + '<br><br>' + playlistLink(), false);
+    save();
+    render();
+  }
+
+  // ── Resume an unfinished playlist ─────────────────────────────
+  function checkResume() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) {}
+    if (!saved || !saved.playlistId || !Array.isArray(saved.songs)) return;
+    const left = saved.songs.filter(s => s.status !== 'ok' && s.status !== 'notfound').length;
+    if (!left) return;
+
+    const b = $('resumeBanner');
+    b.innerHTML = `You have an unfinished playlist (<b></b>) with ${left} songs pending.<div class="row">
+      <button class="btn btn-ghost" id="resumeYes">Resume</button>
+      <button class="btn btn-ghost" id="resumeNo">Discard</button></div>`;
+    b.querySelector('b').textContent = saved.name || 'untitled';
+    b.classList.remove('hidden');
+
+    $('resumeYes').onclick = () => {
+      songs = saved.songs.map(s => ({ ...s, status: s.status === 'working' || s.status === 'error' ? 'pending' : s.status }));
+      playlistId = saved.playlistId;
+      $('plName').value = saved.name || '';
+      $('output').classList.remove('hidden');
+      $('createBox').classList.remove('hidden');
+      b.classList.add('hidden');
+      render();
+    };
+    $('resumeNo').onclick = () => { try { localStorage.removeItem(STORE_KEY); } catch (e) {} b.classList.add('hidden'); };
+  }
+
+  // ── Startup ──────────────────────────────────────────────────
+  (function init() {
+    const w = $('configWarn');
+    if (CLIENT_ID.startsWith('PASTE_YOUR')) {
+      w.innerHTML = 'The Google <b>CLIENT_ID</b> is not set at the top of the &lt;script&gt;. You can extract songs, but not create the playlist.';
+      w.classList.remove('hidden');
+    } else if (location.protocol === 'file:') {
+      w.innerHTML = 'You are opening the file straight from disk. Google sign-in only works from the published site (GitHub Pages).';
+      w.classList.remove('hidden');
+    }
+    $('extract').addEventListener('click', extract);
+    $('create').addEventListener('click', onCreate);
+    checkResume();
+  })();
+</script>
+</body>
+</html>

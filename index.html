@@ -252,6 +252,19 @@
     return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
   }
 
+  // Total length of the chosen videos: "1 h 52 min" / "38 min"
+  function playlistLength(statuses = ['ready', 'adding', 'ok']) {
+    let total = 0, n = 0;
+    for (const s of songs) {
+      if (!statuses.includes(s.status)) continue;
+      const c = s.cands && (s.cands[s.pick] || s.cands[0]);
+      if (c && c.dur != null) { total += c.dur; n++; }
+    }
+    if (!n) return '';
+    const h = Math.floor(total / 3600), m = Math.round(total % 3600 / 60);
+    return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
+  }
+
   function save() {
     try {
       const pending = songs.some(s => s.status !== 'ok' && s.status !== 'notfound');
@@ -269,6 +282,8 @@
       .replace(/&/g, ' and ')
       .replace(/[^a-z0-9]+/g, ' ').trim();
   }
+  // Same as norm() but keeps what is inside brackets (needed to spot "(Official Video)", "[Remix]"…)
+  function normFull(s) { return norm((s || '').replace(/[()\[\]]/g, ' ')); }
   // "Title by Artist" → { title, artist }  (splits on the LAST " by ")
   function splitName(name) {
     const i = name.toLowerCase().lastIndexOf(' by ');
@@ -409,7 +424,7 @@
   // ── Picking the right YouTube video ──────────────────────────
   // One search returns up to 10 results for the same quota (100 units); we score them here.
   const BAD_WORDS = [
-    ['remix', 50], ['lyrics', 35], ['lyric', 35], ['letra', 35], ['live', 35], ['en vivo', 35], ['concert', 35],
+    ['remix', 50], ['live', 35], ['en vivo', 35], ['concert', 35],
     ['cover', 40], ['karaoke', 50], ['sped up', 50], ['speed up', 50], ['slowed', 50], ['reverb', 40],
     ['nightcore', 50], ['8d', 50], ['instrumental', 45], ['acoustic', 30], ['acustico', 30], ['extended', 25],
     ['hour', 50], ['hours', 50], ['loop', 40], ['mashup', 45], ['reaction', 50], ['react', 40], ['tutorial', 50],
@@ -426,7 +441,7 @@
     const { title, artist } = song.known ? splitName(song.q) : { title: song.q, artist: null };
     const want = norm(baseTitle(title));
     const wantWords = want.split(' ').filter(Boolean);
-    const vt = ' ' + norm(v.title) + ' ';
+    const vt = ' ' + normFull(v.title) + ' ';   // keeps "(Official Video)", "(Remix)"…
     const isTopic = / - Topic$/i.test(v.channel);
     const ch = norm(v.channel.replace(/ - Topic$/i, '')).replace(/\s*vevo$/, '').replace(/\s*official$/, '').trim();
     const art = norm(mainArtist(artist || ''));
@@ -435,8 +450,16 @@
     let score = (10 - rank) * 1.5;
 
     // Channel: "Artist - Topic" = official album track uploaded by the label
-    if (isTopic) score += 30;
-    if (artistMatch) score += isTopic ? 25 : 25;
+    // Preference: album track ("Artist - Topic") > official audio > lyrics > anything else > music video (clip)
+    if (isTopic) score += 45;
+    if (artistMatch) score += isTopic ? 20 : 5;
+
+    const has = (w) => vt.includes(' ' + w + ' ');
+    const audioOnly = has('audio') || has('visualizer') || has('visualiser');
+    const lyricVid = has('lyrics') || has('lyric') || has('letra') || has('paroles');
+    if (audioOnly) score += 20;
+    else if (lyricVid) score += 10;
+    else if (has('video') || has('videoclip') || has('clip') || has('mv') || has('oficial') || has('official')) score -= 40;
 
     // Title words
     const hits = wantWords.filter(w => vt.includes(' ' + w + ' ')).length;
@@ -449,6 +472,8 @@
 
     // Unwanted versions (unless the wanted title itself has that word, e.g. "Live Forever")
     for (const [w, pen] of BAD_WORDS) {
+      if (w === 'version' && has('album')) continue;   // "(Album Version)" is fine
+      if (w === 'edit' && has('radio')) continue;       // "(Radio Edit)" is fine
       if (vt.includes(' ' + w + ' ') && !(' ' + want + ' ').includes(' ' + w + ' ')) score -= pen;
     }
 
@@ -503,6 +528,8 @@
     const toAdd = songs.filter(s => ['pending', 'ready', 'error'].includes(s.status)).length;
     const quota = toSearch * 101 + toAdd * 50 + (playlistId || !toAdd ? 0 : 50);
     let h = `<span class="pill count">${songs.length} ${songs.length === 1 ? 'song' : 'songs'}</span>`;
+    const len = playlistLength();
+    if (len) h += `<span class="pill count">⏱ ${len}</span>`;
     if (removedDupes > 0) h += `<span class="pill muted">${removedDupes} ${removedDupes === 1 ? 'duplicate removed' : 'duplicates removed'}</span>`;
     if (quota > 0 && CONFIGURED) h += `<span class="pill muted">≈ ${quota.toLocaleString('en-US')} / 10,000 daily quota left to use</span>`;
     stats.innerHTML = h;
@@ -748,7 +775,8 @@
       showResult(`${friendly(fatal)}<br><br>${ok} added · ${pend} pending${playlistId ? '<br>' + playlistLink() : ''}`, true);
       return;
     }
-    let msg = `<b>Done!</b> ${ok} ${ok === 1 ? 'song added' : 'songs added'}`;
+    const total = playlistLength(['ok']);
+    let msg = `<b>Done!</b> ${ok} ${ok === 1 ? 'song added' : 'songs added'}${total ? ' · ' + total : ''}`;
     if (nf) msg += ` · ${nf} not found`;
     if (er) msg += ` · ${er} failed (press "Continue" to retry them)`;
     showResult(msg + '<br><br>' + playlistLink(), false);

@@ -2,10 +2,12 @@
 
 Turn a Discord music-bot session into a YouTube playlist. Paste the channel messages and Afterque creates the playlist directly in your YouTube account.
 
-It recognises two kinds of messages:
+It reads the Jockie Music bot's messages:
 
-- **Requests:** `m!play <search>` (the command prefix can be changed in the page)
-- **Bot announcements:** `Started playing [Title by Artist](https://…)`, used for example when someone queues a random playlist
+- **Requests:** `m!play <search>`. When the bot answers with *Added Track* or *Started playing*, its exact "Title by Artist" is used instead of what was typed.
+- **Bot announcements:** `Started playing Title by Artist`, for example when someone queues a random playlist.
+
+Duplicates are removed even when one entry has no artist (`good 4 u` and `good 4 u by Olivia Rodrigo` count as the same song).
 
 Everything runs in the browser. There is no server, no API key and no secret in the code. The page only uses a Google OAuth **Client ID**, which is public by design. Everyone signs in with their own account.
 

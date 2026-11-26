@@ -69,7 +69,6 @@
     background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
     font-family: 'JetBrains Mono', monospace; font-size: 14px; padding: 9px 12px; border-radius: 8px;
   }
-  #prefix { color: var(--accent); font-weight: 500; width: 130px; }
   input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-2); outline-offset: 1px; }
 
   .toggle { display: flex; align-items: center; gap: 9px; cursor: pointer; user-select: none; padding-bottom: 8px; }
@@ -124,9 +123,16 @@
   .queue .found a:hover { text-decoration: underline; }
   .queue .st { font-size: 12px; white-space: nowrap; padding-top: 2px; }
   .st.ok { color: var(--ready); }
-  .st.working { color: var(--accent-2); }
+  .st.searching, .st.adding { color: var(--accent-2); }
   .st.notfound, .st.error { color: var(--accent); }
   .st.pending { color: var(--muted); }
+  .queue .found { display: flex; align-items: center; gap: 8px; }
+  .queue .found span { min-width: 0; }
+  select.pick {
+    flex: 1; min-width: 0; max-width: 100%; font-size: 12px; padding: 5px 8px; color: var(--muted);
+    text-overflow: ellipsis;
+  }
+  .queue .found a.play { flex: none; font-size: 12px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; }
   .rm {
     background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px;
     line-height: 1; padding: 0 4px;
@@ -150,7 +156,7 @@
 <div class="wrap">
   <p class="eyebrow">afterque · discord → youtube</p>
   <h1>From the Discord queue <span class="arrow">→</span> to a YouTube playlist</h1>
-  <p class="lead">Paste the messages copied from the Discord channel. Afterque picks up every song (<code>m!play</code> requests and <code>Started playing</code> messages), finds it on YouTube and creates the playlist straight in your account.</p>
+  <p class="lead">Paste the messages copied from the Discord channel. Afterque picks up every song (<code>m!play</code> requests and <code>Started playing</code> messages), finds the album version on YouTube and creates the playlist straight in your account.</p>
 
   <div id="configWarn" class="banner hidden"></div>
   <div id="resumeBanner" class="banner info hidden"></div>
@@ -158,17 +164,13 @@
   <!-- 1. Pegar texto -->
   <div class="card">
     <div class="controls">
-      <div class="field">
-        <label for="prefix">Command</label>
-        <input id="prefix" type="text" value="m!play" spellcheck="false">
-      </div>
       <label class="toggle">
         <input id="dedupe" type="checkbox" checked>
         <span>Remove duplicates</span>
       </label>
     </div>
     <textarea id="input" placeholder="Paste the Discord channel text here…&#10;&#10;m!play jack sparrow lonely island&#10;:spotify:  Started playing [Let Her Go by Passenger](https://open.spotify.com/…)&#10;…"></textarea>
-    <button class="btn btn-primary" id="extract">Extract songs</button>
+    <button class="btn btn-primary" id="extract">Find songs on YouTube</button>
   </div>
 
   <!-- 2. Revisar y crear -->
@@ -181,18 +183,18 @@
       <div class="controls">
         <div class="field grow">
           <label for="plName">Playlist name</label>
-          <input id="plName" type="text">
+          <input id="plName" type="text" value="Afterque">
         </div>
         <div class="field">
           <label for="privacy">Visibility</label>
           <select id="privacy">
-            <option value="unlisted" selected>Unlisted (link only)</option>
+            <option value="public" selected>Public</option>
+            <option value="unlisted">Unlisted (link only)</option>
             <option value="private">Private</option>
-            <option value="public">Public</option>
           </select>
         </div>
       </div>
-      <button class="btn btn-primary" id="create">Connect Google &amp; create playlist</button>
+      <button class="btn btn-primary" id="create">Create playlist</button>
     </div>
 
     <div id="result" class="result hidden"></div>
@@ -208,31 +210,47 @@
   const SCOPE = 'https://www.googleapis.com/auth/youtube';
   const API = 'https://www.googleapis.com/youtube/v3/';
   const STORE_KEY = 'afterque-pending';
+  const CONFIGURED = !CLIENT_ID.startsWith('PASTE_YOUR');
 
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
   // State
-  let songs = [];          // [{ q, status, videoId, title }]
+  // song: { q, known, len, status, cands: [{ id, title, channel, dur }], pick, error }
+  // status: pending → searching → ready | notfound → adding → ok | error
+  let songs = [];
   let playlistId = null;
   let running = false;
+  let removedDupes = 0;
   let token = null, tokenExp = 0;
   let tokenClient = null, pendingAuth = null;
 
-  // ── Helpers ────────────────────────────────────────────────
-  function escapeRegex(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  // ── Helpers ──────────────────────────────────────────────────
   function decodeEntities(s) { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
   // "[Title by Artist](https://…)" / "Title by Artist (https://…)" / "**Title by Artist**" → "Title by Artist"
   function cleanPlayed(raw) {
     let t = raw.trim();
     const md = t.match(/^\[(.+?)\]\(\s*<?https?:\/\/[^)]*\)/);
     if (md) t = md[1];
-    t = t.replace(/\(?<?https?:\/\/\S+?>?\)?$/, '')      // trailing link
-         .replace(/^[*_\[\s]+|[*_\]\s]+$/g, '')         // markdown leftovers
-         .trim();
-    return t;
+    return t.replace(/\(?<?https?:\/\/\S+?>?\)?$/, '')
+            .replace(/^[*_\[\s]+|[*_\]\s]+$/g, '')
+            .trim();
   }
-  function today() { return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
+  function toSeconds(s) {
+    const p = (s || '').trim().split(':').map(Number);
+    if (!p.length || p.some(isNaN)) return null;
+    return p.reduce((acc, n) => acc * 60 + n, 0);
+  }
+  function isoToSeconds(iso) {
+    const m = (iso || '').match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+    if (!m) return null;
+    return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
+  }
+  function fmtTime(sec) {
+    if (sec == null) return '?';
+    const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+  }
 
   function save() {
     try {
@@ -242,60 +260,251 @@
     } catch (e) { /* storage unavailable: ignore */ }
   }
 
-  // ── Extraer canciones ─────────────────────────────────────────
-  function extract() {
-    if (running) return;
-    const text = $('input').value
-      .replace(/[\u00A0\u2007\u202F\u3000]/g, ' ')          // non-breaking spaces
-      .replace(/[\u200B-\u200F\u2060\uFEFF]/g, '');          // invisible characters
-    const prefix = $('prefix').value.trim() || 'm!play';
-    // Two formats, kept in the order they appear:
-    //   1) "m!play <search>"                                  → what someone requested
-    //   2) "Started playing [Title by Artist](https://…)"     → what the bot played (e.g. random playlists)
-    const found = [];
-    const reCmd = new RegExp(escapeRegex(prefix) + '[ \\t]+(.+)', 'gi');
-    for (const m of text.matchAll(reCmd)) found.push({ at: m.index, q: m[1].trim() });
-    // Works whether Discord copied the link as markdown "[Title](url)" or as plain text.
-    const rePlay = /Started[ \t]+playing[*_:\s]*?([^\n]+)/gi;
-    for (const m of text.matchAll(rePlay)) found.push({ at: m.index, q: cleanPlayed(m[1]) });
-    found.sort((a, b) => a.at - b.at);
-    let list = found.map(f => f.q).filter(Boolean);
-
-    let removed = 0;
-    if ($('dedupe').checked) {
-      const seen = new Set();
-      list = list.filter(s => { const k = s.toLowerCase(); if (seen.has(k)) { removed++; return false; } seen.add(k); return true; });
-    }
-
-    songs = list.map(q => ({ q, status: 'pending', videoId: null, title: null }));
-    playlistId = null;
-    if (!$('plName').value) $('plName').value = 'Afterque · ' + today();
-    $('result').classList.add('hidden');
-    $('createBox').classList.remove('hidden');
-    render(removed);
-    const out = $('output');
-    out.classList.remove('hidden'); out.classList.remove('show'); void out.offsetWidth; out.classList.add('show');
+  // ── Song names ───────────────────────────────────────────────
+  // Normalise for comparing: lowercase, no accents, no "(feat. …)"/"(Radio Edit)", no punctuation.
+  function norm(s) {
+    return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/['’`]/g, '')
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  // "Title by Artist" → { title, artist }  (splits on the LAST " by ")
+  function splitName(name) {
+    const i = name.toLowerCase().lastIndexOf(' by ');
+    if (i <= 0) return { title: name, artist: null };
+    return { title: name.slice(0, i), artist: name.slice(i + 4) };
+  }
+  // Title without version tags: "Levels (Radio Edit)" → "Levels", "X - Tiësto Remix" → "X"
+  function baseTitle(title) {
+    return title
+      .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '')
+      .replace(/\s+-\s+.*\b(remix|edit|version|mix|remaster(ed)?|live|acoustic|mono|stereo)\b.*$/i, '')
+      .trim() || title;
+  }
+  // First credited artist: "Major Lazer, DJ Snake & MØ" → "Major Lazer"
+  function mainArtist(artist) {
+    return (artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b|\band\b|\bwith\b)\s*/i)[0].trim();
+  }
+  function makeSong(name, known) {
+    const { title, artist } = known ? splitName(name) : { title: name, artist: null };
+    return { q: name, t: norm(title), a: artist ? norm(artist) : null };
   }
 
-  // ── Render list ───────────────────────────────────────────
-  const LABEL = { pending: 'pending', working: 'searching…', ok: '✓ added', notfound: 'not found', error: 'error' };
+  // Could this bot name ("Title by Artist") be the answer to this typed request?
+  function answers(request, name) {
+    const req = norm(request).split(' ').filter(Boolean);
+    if (!req.length) return false;
+    const { title, artist } = splitName(name);
+    const tw = norm(title).split(' ').filter(Boolean);
+    const all = new Set([...tw, ...norm(artist || '').split(' ').filter(Boolean)]);
+    if (tw.length && tw.every(w => req.includes(w))) return true;
+    const hits = req.filter(w => all.has(w)).length;
+    return req.some(w => tw.includes(w)) && hits >= Math.ceil(req.length * 2 / 3);
+  }
+  // Same song? Works even when one side has no artist ("good 4 u" vs "good 4 u by Olivia Rodrigo").
+  function sameSong(x, y) {
+    if (x.a && y.a) return x.t === y.t && (x.a === y.a || x.a.includes(y.a) || y.a.includes(x.a));
+    const [raw, other] = x.a ? [y, x] : [x, y];
+    if (raw.t === other.t) return true;
+    if (other.a && raw.t.startsWith(other.t + ' ')) {
+      const rest = raw.t.slice(other.t.length + 1).split(' ');
+      const artistWords = other.a.split(' ');
+      if (rest.every(w => artistWords.includes(w))) return true;
+    }
+    if (other.a && answers(raw.q, other.q)) return true;
+    return false;
+  }
 
-  function render(removed = 0) {
+  // ── Parse the Discord text ───────────────────────────────────
+  //   "m!play <search>"                       → a request
+  //   "Added Track" / "Track" / "<name>"      → the bot's exact name (+ "Track Length")
+  //   "Started playing <name>"                → exact name for an earlier request, or a random-playlist song
+  function parse(text) {
+    const lines = text
+      .replace(/[   　]/g, ' ')
+      .replace(/[​-‏⁠﻿]/g, '')
+      .split(/\r?\n/).map(l => l.trim());
+
+    const items = [];
+    const open = [];
+    let last = null;
+
+    const resolve = (req, name, len) => {
+      req.name = name; req.known = true; req.open = false;
+      if (len) req.len = len;
+      open.splice(open.indexOf(req), 1);
+    };
+    const nextNonEmpty = (i) => { for (let j = i + 1; j < lines.length; j++) if (lines[j]) return j; return -1; };
+    const isMarker = (l) => /^m!play\s/i.test(l) || /^Added Track$/i.test(l) || /Started[ \t]+playing/i.test(l);
+    const findLength = (from) => {
+      for (let j = from + 1; j < Math.min(lines.length, from + 25); j++) {
+        if (isMarker(lines[j])) return null;
+        if (/^Track Length$/i.test(lines[j])) { const k = nextNonEmpty(j); return k >= 0 ? toSeconds(lines[k]) : null; }
+      }
+      return null;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line) continue;
+
+      let m = line.match(/^m!play\s+(.+)$/i);
+      if (m) {
+        last = { name: m[1].trim(), known: false, open: true, request: m[1].trim(), len: null };
+        items.push(last);
+        open.push(last);
+        continue;
+      }
+
+      if (/^Added Track$/i.test(line)) {
+        const j = nextNonEmpty(i);
+        if (j >= 0 && /^Track$/i.test(lines[j])) {
+          const k = nextNonEmpty(j);
+          if (k >= 0) {
+            const name = cleanPlayed(lines[k]);
+            const len = findLength(k);
+            const req = (last && last.open && answers(last.request, name)) ? last
+                      : open.find(r => answers(r.request, name))
+                      || (last && last.open ? last : null);
+            if (req) resolve(req, name, len);
+            else items.push({ name, known: true, open: false, len });
+            i = k;
+          }
+        }
+        continue;
+      }
+
+      m = line.match(/Started[ \t]+playing[*_:\s]*?(\S.*)$/i);
+      if (m) {
+        const name = cleanPlayed(m[1]);
+        if (!name) continue;
+        const req = open.find(r => answers(r.request, name));
+        if (req) resolve(req, name, null);
+        else items.push({ name, known: true, open: false, len: null });
+      }
+    }
+    return items;
+  }
+
+  function extract() {
+    const items = parse($('input').value);
+    let list = items.map(it => ({ ...makeSong(it.name, it.known), len: it.len || null })).filter(s => s.q);
+    removedDupes = 0;
+    if ($('dedupe').checked) {
+      const kept = [];
+      for (const s of list) {
+        const dup = kept.find(k => sameSong(k, s));
+        if (!dup) { kept.push(s); continue; }
+        removedDupes++;
+        if (!dup.a && s.a) Object.assign(dup, s, { len: s.len || dup.len });   // keep the complete name
+        else if (!dup.len && s.len) dup.len = s.len;
+      }
+      list = kept;
+    }
+    songs = list.map(s => ({ q: s.q, known: !!s.a, len: s.len, status: 'pending', cands: [], pick: 0, error: null }));
+    playlistId = null;
+  }
+
+  // ── Picking the right YouTube video ──────────────────────────
+  // One search returns up to 10 results for the same quota (100 units); we score them here.
+  const BAD_WORDS = [
+    ['remix', 50], ['lyrics', 35], ['lyric', 35], ['letra', 35], ['live', 35], ['en vivo', 35], ['concert', 35],
+    ['cover', 40], ['karaoke', 50], ['sped up', 50], ['speed up', 50], ['slowed', 50], ['reverb', 40],
+    ['nightcore', 50], ['8d', 50], ['instrumental', 45], ['acoustic', 30], ['acustico', 30], ['extended', 25],
+    ['hour', 50], ['hours', 50], ['loop', 40], ['mashup', 45], ['reaction', 50], ['react', 40], ['tutorial', 50],
+    ['bass boosted', 50], ['edit', 20], ['tiktok', 40], ['version', 15], ['mix', 20], ['medley', 40], ['parody', 40],
+  ];
+
+  function searchQuery(song) {
+    if (!song.known) return song.q;
+    const { title, artist } = splitName(song.q);
+    return (artist ? mainArtist(artist) + ' - ' : '') + baseTitle(title);
+  }
+
+  function scoreVideo(song, v, rank) {
+    const { title, artist } = song.known ? splitName(song.q) : { title: song.q, artist: null };
+    const want = norm(baseTitle(title));
+    const wantWords = want.split(' ').filter(Boolean);
+    const vt = ' ' + norm(v.title) + ' ';
+    const isTopic = / - Topic$/i.test(v.channel);
+    const ch = norm(v.channel.replace(/ - Topic$/i, '')).replace(/\s*vevo$/, '').replace(/\s*official$/, '').trim();
+    const art = norm(mainArtist(artist || ''));
+    const artistMatch = !!(art && ch && (ch === art || ch.replace(/ /g, '') === art.replace(/ /g, '') || ch.includes(art) || art.includes(ch)));
+
+    let score = (10 - rank) * 1.5;
+
+    // Channel: "Artist - Topic" = official album track uploaded by the label
+    if (isTopic) score += 30;
+    if (artistMatch) score += isTopic ? 25 : 25;
+
+    // Title words
+    const hits = wantWords.filter(w => vt.includes(' ' + w + ' ')).length;
+    score += wantWords.length ? (hits === wantWords.length ? 20 : -40 * (1 - hits / wantWords.length)) : 0;
+    if (!song.known) {
+      // raw request: artist may be in the request words; Topic channel names help
+      const reqHitsCh = wantWords.filter(w => (' ' + ch + ' ').includes(' ' + w + ' ')).length;
+      if (reqHitsCh) score += 10;
+    }
+
+    // Unwanted versions (unless the wanted title itself has that word, e.g. "Live Forever")
+    for (const [w, pen] of BAD_WORDS) {
+      if (vt.includes(' ' + w + ' ') && !(' ' + want + ' ').includes(' ' + w + ' ')) score -= pen;
+    }
+
+    // Duration vs Jockie's "Track Length" (not when the bot's version was a remix/edit: we want the original)
+    const lenUsable = song.len && !/[\(\[\-][^\)\]]*\b(remix|edit|mix|version|live|extended|acoustic|remaster(ed)?)\b/i.test(title);
+    if (v.dur != null) {
+      if (lenUsable) {
+        const d = Math.abs(v.dur - song.len);
+        score += d <= 3 ? 30 : d <= 8 ? 18 : d <= 20 ? 5 : d <= 60 ? -15 : -35;
+      } else if (v.dur > 600 || v.dur < 60) {
+        score -= 30;
+      }
+    }
+    return score;
+  }
+
+  async function findVideo(song) {
+    const res = await api('GET', 'search', { part: 'snippet', type: 'video', maxResults: 10, q: searchQuery(song) });
+    const items = (res.items || []).filter(it => it.id && it.id.videoId);
+    if (!items.length) return [];
+    let durs = {};
+    try {
+      const vd = await api('GET', 'videos', { part: 'contentDetails', id: items.map(it => it.id.videoId).join(',') });
+      (vd.items || []).forEach(v => { durs[v.id] = isoToSeconds(v.contentDetails.duration); });
+    } catch (e) {
+      if (e.reason === 'quotaExceeded' || e.reason === 'dailyLimitExceeded' || e.status === 401) throw e;
+    }
+    const cands = items.map((it, i) => {
+      const v = { id: it.id.videoId, title: decodeEntities(it.snippet.title), channel: decodeEntities(it.snippet.channelTitle || ''), dur: durs[it.id.videoId] ?? null };
+      v.score = scoreVideo(song, v, i);
+      return v;
+    });
+    cands.sort((a, b) => b.score - a.score);
+    return cands.slice(0, 3).map(({ score, ...v }) => v);
+  }
+
+  // ── Render ───────────────────────────────────────────────────
+  const LABEL = { pending: 'waiting', searching: 'searching…', ready: '', notfound: 'not found', adding: 'adding…', ok: '✓ added', error: 'error' };
+
+  function render() {
     const stats = $('stats'), queue = $('queue');
     queue.innerHTML = '';
 
     if (songs.length === 0) {
       stats.innerHTML = '';
-      queue.innerHTML = '<div class="empty">No songs found. I look for lines with the command (e.g. m!play) or with \u201cStarted playing\u201d. Check that the command matches your bot\'s prefix.</div>';
+      queue.innerHTML = '<div class="empty">No songs found. I look for m!play requests and the bot’s “Added Track” / “Started playing” messages.</div>';
       $('createBox').classList.add('hidden');
       return;
     }
 
-    const left = songs.filter(s => s.status !== 'ok' && s.status !== 'notfound').length;
-    const quota = left * 150 + (playlistId ? 0 : 50);
+    const toSearch = songs.filter(s => s.status === 'pending').length;
+    const toAdd = songs.filter(s => ['pending', 'ready', 'error'].includes(s.status)).length;
+    const quota = toSearch * 101 + toAdd * 50 + (playlistId || !toAdd ? 0 : 50);
     let h = `<span class="pill count">${songs.length} ${songs.length === 1 ? 'song' : 'songs'}</span>`;
-    if (removed > 0) h += `<span class="pill muted">${removed} ${removed === 1 ? 'duplicate removed' : 'duplicates removed'}</span>`;
-    if (left > 0) h += `<span class="pill muted">≈ ${quota.toLocaleString('en-US')} / 10,000 daily quota</span>`;
+    if (removedDupes > 0) h += `<span class="pill muted">${removedDupes} ${removedDupes === 1 ? 'duplicate removed' : 'duplicates removed'}</span>`;
+    if (quota > 0 && CONFIGURED) h += `<span class="pill muted">≈ ${quota.toLocaleString('en-US')} / 10,000 daily quota left to use</span>`;
     stats.innerHTML = h;
 
     songs.forEach((s, i) => {
@@ -309,15 +518,35 @@
       const name = document.createElement('div');
       name.className = 'song'; name.textContent = s.q;
       body.appendChild(name);
-      if (s.videoId) {
-        const f = document.createElement('div');
-        f.className = 'found';
+
+      if (s.cands && s.cands.length) {
+        const row = document.createElement('div');
+        row.className = 'found';
+        const chosen = s.cands[s.pick] || s.cands[0];
+        if (s.status === 'ready' && !running && s.cands.length > 1) {
+          const sel = document.createElement('select');
+          sel.className = 'pick';
+          s.cands.forEach((c, ci) => {
+            const o = document.createElement('option');
+            o.value = ci;
+            o.textContent = `${c.title}  ·  ${c.channel}  ·  ${fmtTime(c.dur)}`;
+            sel.appendChild(o);
+          });
+          sel.value = String(s.pick);
+          sel.addEventListener('change', () => { s.pick = +sel.value; save(); render(); });
+          row.appendChild(sel);
+        } else {
+          const t = document.createElement('span');
+          t.textContent = `→ ${chosen.title} · ${chosen.channel} · ${fmtTime(chosen.dur)}`;
+          row.appendChild(t);
+        }
         const a = document.createElement('a');
-        a.href = 'https://www.youtube.com/watch?v=' + s.videoId; a.target = '_blank'; a.rel = 'noopener';
-        a.textContent = '→ ' + (s.title || s.videoId);
-        f.appendChild(a);
-        body.appendChild(f);
-      } else if (s.error) {
+        a.href = 'https://www.youtube.com/watch?v=' + chosen.id; a.target = '_blank'; a.rel = 'noopener';
+        a.className = 'play'; a.title = 'Open on YouTube'; a.textContent = '▶';
+        row.appendChild(a);
+        body.appendChild(row);
+      }
+      if (s.error) {
         const f = document.createElement('div');
         f.className = 'found'; f.textContent = s.error;
         body.appendChild(f);
@@ -328,7 +557,7 @@
 
       li.append(idx, body, st);
 
-      if (!running && s.status === 'pending') {
+      if (!running && s.status !== 'ok' && s.status !== 'adding' && s.status !== 'searching') {
         const rm = document.createElement('button');
         rm.className = 'rm'; rm.title = 'Remove from list'; rm.textContent = '×';
         rm.addEventListener('click', () => { songs.splice(i, 1); render(); save(); });
@@ -337,13 +566,16 @@
       queue.appendChild(li);
     });
 
+    $('createBox').classList.remove('hidden');
+    const left = songs.filter(s => ['pending', 'ready', 'error'].includes(s.status)).length;
     const btn = $('create');
-    btn.disabled = running || left === 0;
-    btn.textContent = running ? 'Creating…' : playlistId ? `Continue (${left} pending)` : 'Connect Google & create playlist';
+    btn.disabled = running || left === 0 || !CONFIGURED;
+    btn.textContent = running ? 'Working…' : playlistId ? `Continue (${left} pending)` : 'Create playlist';
     $('plName').disabled = $('privacy').disabled = !!playlistId || running;
+    $('extract').disabled = running;
   }
 
-  // ── Google sign-in ──────────────────────────────────────────
+  // ── Google sign-in ───────────────────────────────────────────
   function initAuth() {
     if (tokenClient) return true;
     if (!window.google || !google.accounts || !google.accounts.oauth2) return false;
@@ -368,7 +600,8 @@
   }
 
   // Must be called straight from the click, otherwise the browser blocks the pop-up.
-  function requestToken() {
+  function withToken() {
+    if (token && Date.now() < tokenExp) return Promise.resolve(token);
     return new Promise((res, rej) => {
       if (!initAuth()) return rej(new Error('Google\'s library has not loaded yet. Wait a second and try again.'));
       pendingAuth = { res, rej };
@@ -376,7 +609,7 @@
     });
   }
 
-  // ── YouTube API calls ──────────────────────────────
+  // ── YouTube API ──────────────────────────────────────────────
   async function api(method, path, params = {}, body) {
     const url = new URL(API + path);
     Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
@@ -394,14 +627,15 @@
     }
     return data;
   }
+  const isFatal = (e) => e.reason === 'quotaExceeded' || e.reason === 'dailyLimitExceeded' || e.status === 401;
 
   function friendly(e) {
     if (e.reason === 'quotaExceeded' || e.reason === 'dailyLimitExceeded')
-      return 'The daily API quota ran out (it resets at midnight Pacific Time, 9:00 in Spain). Progress is saved: come back to this page tomorrow and press "Continue".';
+      return 'The daily API quota ran out (it resets at midnight Pacific Time, 9:00 in Spain). Progress is saved: come back tomorrow and press "Continue".';
     if (e.reason === 'youtubeSignupRequired')
       return 'This Google account has no YouTube channel. Go to youtube.com, create your channel and try again.';
     if (e.status === 401)
-      return 'Your Google session expired. Press "Continue" to reconnect.';
+      return 'Your Google session expired. Press the button again to reconnect.';
     if (e.status === 403 && /access_denied|not.*test/i.test(e.message))
       return 'Your account is not allowed in this app yet. Ask the owner to add it as a test user.';
     return e.message;
@@ -413,60 +647,80 @@
     r.classList.toggle('bad', bad);
     r.classList.remove('hidden');
   }
-
   function playlistLink() {
     return `<a href="https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}" target="_blank" rel="noopener">Open the playlist on YouTube ↗</a>`;
   }
-
-  // ── Main flow ─────────────────────────────────────────
-  function onCreate() {
-    if (running) return;
-    if (CLIENT_ID.startsWith('PASTE_YOUR')) {
-      showResult('The <b>CLIENT_ID</b> is not set in the page code yet (see the README).', true);
-      return;
-    }
-    $('result').classList.add('hidden');
-    if (token && Date.now() < tokenExp) run();
-    else requestToken().then(run).catch(e => showResult(friendly(e), true));
+  function showOutput() {
+    const out = $('output');
+    out.classList.remove('hidden'); out.classList.remove('show'); void out.offsetWidth; out.classList.add('show');
   }
 
-  async function run() {
-    running = true;
+  // ── Step 1: extract + find on YouTube ────────────────────────
+  function onFind() {
+    if (running) return;
+    extract();
+    $('result').classList.add('hidden');
     render();
-    let fatal = null;
+    showOutput();
+    if (!songs.length || !CONFIGURED) return;
+    withToken().then(searchAll).catch(e => showResult(friendly(e), true));
+  }
 
+  async function searchOne(s) {
+    s.status = 'searching'; s.error = null;
+    render();
+    try {
+      s.cands = await findVideo(s);
+      s.pick = 0;
+      s.status = s.cands.length ? 'ready' : 'notfound';
+    } catch (e) {
+      if (isFatal(e)) { s.status = 'pending'; throw e; }
+      s.status = 'error'; s.error = friendly(e);
+    }
+    render();
+  }
+
+  async function searchAll() {
+    running = true; render();
+    let fatal = null;
+    try {
+      for (const s of songs) if (s.status === 'pending') await searchOne(s);
+    } catch (e) { fatal = e; }
+    running = false; render();
+    if (fatal) showResult(friendly(fatal), true);
+  }
+
+  // ── Step 2: create the playlist ──────────────────────────────
+  function onCreate() {
+    if (running || !CONFIGURED) return;
+    $('result').classList.add('hidden');
+    withToken().then(createAll).catch(e => showResult(friendly(e), true));
+  }
+
+  async function createAll() {
+    running = true; render();
+    let fatal = null;
     try {
       if (!playlistId) {
         const pl = await api('POST', 'playlists', { part: 'snippet,status' }, {
-          snippet: {
-            title: ($('plName').value.trim() || 'Afterque · ' + today()).slice(0, 150),
-            description: 'Created with Afterque from Discord messages.'
-          },
+          snippet: { title: ($('plName').value.trim() || 'Afterque').slice(0, 150), description: 'Created with Afterque from Discord messages.' },
           status: { privacyStatus: $('privacy').value }
         });
         playlistId = pl.id;
         save();
       }
-
       for (const s of songs) {
-        if (s.status === 'ok' || s.status === 'notfound') continue;
-        s.status = 'working'; s.error = null;
-        render();
+        if (s.status === 'error') s.status = s.cands.length ? 'ready' : 'pending';
+        if (s.status === 'pending') await searchOne(s);
+        if (s.status !== 'ready') continue;
 
+        s.status = 'adding'; render();
+        const videoId = (s.cands[s.pick] || s.cands[0]).id;
         try {
-          if (!s.videoId) {
-            const res = await api('GET', 'search', { part: 'snippet', type: 'video', maxResults: 1, q: s.q });
-            const item = res.items && res.items[0];
-            if (!item) { s.status = 'notfound'; save(); render(); continue; }
-            s.videoId = item.id.videoId;
-            s.title = decodeEntities(item.snippet.title);
-          }
-
-          // YouTube sometimes returns 409/503 on rapid inserts: retry.
           for (let attempt = 0; ; attempt++) {
             try {
               await api('POST', 'playlistItems', { part: 'snippet' }, {
-                snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId: s.videoId } }
+                snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId } }
               });
               break;
             } catch (e) {
@@ -476,28 +730,19 @@
           }
           s.status = 'ok';
         } catch (e) {
-          if (e.reason === 'quotaExceeded' || e.reason === 'dailyLimitExceeded' || e.status === 401) {
-            s.status = 'pending';
-            throw e;
-          }
-          s.status = 'error';
-          s.error = friendly(e);
+          if (isFatal(e)) { s.status = 'ready'; throw e; }
+          s.status = 'error'; s.error = friendly(e);
         }
-        save();
-        render();
+        save(); render();
       }
-    } catch (e) {
-      fatal = e;
-    }
+    } catch (e) { fatal = e; }
 
-    running = false;
-    save();
-    render();
+    running = false; save(); render();
 
     const ok = songs.filter(s => s.status === 'ok').length;
     const nf = songs.filter(s => s.status === 'notfound').length;
     const er = songs.filter(s => s.status === 'error').length;
-    const pend = songs.filter(s => s.status === 'pending').length;
+    const pend = songs.filter(s => ['pending', 'ready'].includes(s.status)).length;
 
     if (fatal) {
       showResult(`${friendly(fatal)}<br><br>${ok} added · ${pend} pending${playlistId ? '<br>' + playlistLink() : ''}`, true);
@@ -506,13 +751,10 @@
     let msg = `<b>Done!</b> ${ok} ${ok === 1 ? 'song added' : 'songs added'}`;
     if (nf) msg += ` · ${nf} not found`;
     if (er) msg += ` · ${er} failed (press "Continue" to retry them)`;
-    if (er) songs.forEach(s => { if (s.status === 'error') s.status = 'pending'; });
     showResult(msg + '<br><br>' + playlistLink(), false);
-    save();
-    render();
   }
 
-  // ── Resume an unfinished playlist ─────────────────────────────
+  // ── Resume an unfinished playlist ────────────────────────────
   function checkResume() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) {}
@@ -528,13 +770,16 @@
     b.classList.remove('hidden');
 
     $('resumeYes').onclick = () => {
-      songs = saved.songs.map(s => ({ ...s, status: s.status === 'working' || s.status === 'error' ? 'pending' : s.status }));
+      songs = saved.songs.map(s => ({
+        cands: [], pick: 0, ...s,
+        status: s.status === 'searching' ? 'pending' : s.status === 'adding' ? 'ready' : s.status
+      }));
       playlistId = saved.playlistId;
+      removedDupes = 0;
       $('plName').value = saved.name || '';
-      $('output').classList.remove('hidden');
-      $('createBox').classList.remove('hidden');
       b.classList.add('hidden');
       render();
+      showOutput();
     };
     $('resumeNo').onclick = () => { try { localStorage.removeItem(STORE_KEY); } catch (e) {} b.classList.add('hidden'); };
   }
@@ -542,14 +787,15 @@
   // ── Startup ──────────────────────────────────────────────────
   (function init() {
     const w = $('configWarn');
-    if (CLIENT_ID.startsWith('PASTE_YOUR')) {
-      w.innerHTML = 'The Google <b>CLIENT_ID</b> is not set at the top of the &lt;script&gt;. You can extract songs, but not create the playlist.';
+    if (!CONFIGURED) {
+      w.innerHTML = 'The Google <b>CLIENT_ID</b> is not set at the top of the &lt;script&gt;. You can extract songs, but not search YouTube or create the playlist.';
       w.classList.remove('hidden');
+      $('extract').textContent = 'Extract songs';
     } else if (location.protocol === 'file:') {
       w.innerHTML = 'You are opening the file straight from disk. Google sign-in only works from the published site (GitHub Pages).';
       w.classList.remove('hidden');
     }
-    $('extract').addEventListener('click', extract);
+    $('extract').addEventListener('click', onFind);
     $('create').addEventListener('click', onCreate);
     checkResume();
   })();
